@@ -1,8 +1,8 @@
 # LAMP-style room example (Docker)
 
-**Step-by-step install and run: [SETUP.md](./SETUP.md)**
+**Install and run:** [SETUP.md](./SETUP.md) · **Architecture & exact build layout:** [BUILD_ME.md](./BUILD_ME.md)
 
-Minimal demo: **MySQL** stores **wall image rows only** (texture URL, link, wall face, placement); **PHP** embeds that list as JSON; **vanilla WebGL** (`room.js`) owns room size, camera, render resolution, auto-spin speed, lighting, and interaction. Internal canvas resolution is intentionally low for a chunky look.
+Minimal demo: **MySQL** stores **wall image rows only** (texture URL, link, wall face, placement); **PHP** embeds that list as JSON; **vanilla WebGL** (`room.js`) owns room size, camera, lighting, fullscreen canvas resolution (backing store × DPR), auto-spin, orbit/zoom through the origin, and interaction.
 
 If you do not use Docker, see **`../example-no-docker/`** for the same UI backed by SQLite and `php -S`.
 

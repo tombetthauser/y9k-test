@@ -2,6 +2,150 @@
 (() => {
   'use strict';
 
+  // ===========================================================================
+  // Tunables (ALL_CAPS). PHP/JSON → `CFG.artworks` only; everything else is here.
+  // ===========================================================================
+
+  // --- Room motion & dimensions ---
+  /** Radians per second (~6.283 = full turn). Feeds `CFG.rotationSpeed` in `loop()`. */
+  const AUTO_ROTATION_RADIANS_PER_SECOND = 0.02;
+  const ROOM_HALF_RX = 4.25;
+  const ROOM_HALF_RY = 3.08;
+  const ROOM_HALF_RZ = 5.1;
+
+  // --- Camera, hull shell, orbit zoom, canvas DPR ---
+  const CAMERA_FOV_DEG = 72;
+  const OUTER_HULL_SCALE = 1.056;
+  /** Signed orbit radius: zoom snaps across a thin shell around r = 0 when crossing the origin. */
+  const CAM_RADIUS_MIN_ABS_FRAC_OF_M = 0.006;
+  const CAM_RADIUS_MIN_ABS_FLOOR = 0.03;
+  const CAM_RADIUS_MAX_FRAC_OF_M = 22;
+  const CANVAS_MAX_DEVICE_PIXEL_RATIO = 2;
+
+  // --- Interior lighting (world-space dirs → normalized `L0` / `L1` below) ---
+  /** World-space light directions before normalization → `L0` (outer key) / `L1` (inner fill). */
+  const LIGHT_OUTER_DIR_X = 0.38;
+  const LIGHT_OUTER_DIR_Y = 0.82;
+  const LIGHT_OUTER_DIR_Z = 0.43;
+  const LIGHT_INNER_DIR_X = -0.22;
+  const LIGHT_INNER_DIR_Y = 0.72;
+  const LIGHT_INNER_DIR_Z = 0.86;
+
+  /** Half-Lambert: `dot(n,L) * MUL + ADD`, then squared in shaders. */
+  const LIGHT_HALF_LAMBERT_MUL = 0.5;
+  const LIGHT_HALF_LAMBERT_ADD = 0.5;
+
+  /** Walls + textured art (`fsSolid` / `fsTex`): ambient + outer·h₀² + inner·h₁² + axisFacing */
+  const LIGHT_INTERIOR_AMB_WALL_TEX = 0.64;
+  const LIGHT_OUTER_DIFFUSE_WALL_TEX = 0.072;
+  const LIGHT_INNER_DIFFUSE_WALL_TEX = 0.178;
+
+  /** Concrete floor (`fsFloor`) */
+  const LIGHT_INTERIOR_AMB_FLOOR = 0.58;
+  const LIGHT_OUTER_DIFFUSE_FLOOR = 0.058;
+  const LIGHT_INNER_DIFFUSE_FLOOR = 0.162;
+
+  /**
+   * World normal axes × squared components → east/west vs north/south vs ceiling/floor read slightly different (same ± pairing shares tone).
+   * Keeps outer-ish shading from feeling identical on every plane.
+   */
+  const LIGHT_SIDE_AXIS_X = 0.038;
+  const LIGHT_SIDE_AXIS_Y = 0.026;
+  const LIGHT_SIDE_AXIS_Z = 0.034;
+
+  const WALL_PAINT_R = 0.89;
+  const WALL_PAINT_G = 0.9;
+  const WALL_PAINT_B = 0.93;
+
+  /** Ceiling (`fsCeiling`): faint plaster grain + four decorative recessed disks (not tied to scene lights). */
+  const CEILING_NOISE_SCALE = 2.05;
+  const CEILING_TEX_MIX = 0.038;
+  const CEILING_FIXTURE_FRAC_X = 0.44;
+  const CEILING_FIXTURE_FRAC_Z = 0.38;
+  const CEILING_FIXTURE_RADIUS = 0.34;
+  const CEILING_FIXTURE_RIM_DARKEN = 0.11;
+  const CEILING_FIXTURE_CORE_BRIGHTEN = 0.065;
+
+  /** Hover copy for art quads; index chosen from artwork `id` (see `whisperForArtwork`). */
+  const ART_WHISPERS = Object.freeze([
+    'the hinge remembers',
+    'borrowed light',
+    'not for opening',
+    'a door elsewhere',
+    'whispers in plaster',
+    'the frame outlasts the view',
+    'salt on the sill',
+    'the corridor diverges',
+    'twelve absent clocks',
+    'glass that eats names',
+    'the moth negotiates',
+    'hollow applause',
+    'ink without author',
+    'the stair counts backward',
+    'velvet jurisdiction',
+    'rain scheduled internally',
+    'the mirror filed late',
+    'custodial astronomy',
+    'beeswax parliament',
+    'the ledger hums',
+    'provisional sanctuary',
+    'wax imprisons footsteps',
+    'the attic votes present',
+    'thin jurisprudence',
+    'ornamental gravity',
+    'the socket dreams voltage',
+    'archived thunder',
+    'false noon assembled',
+    'the lintel withholds',
+    'paper jurisdiction',
+  ]);
+
+  /** @param {number} id @param {number} indexFallback */
+  function whisperForArtwork(id, indexFallback) {
+    const u = Number(id);
+    const seed = Number.isFinite(u) && u > 0 ? u : indexFallback + 1;
+    const h = Math.imul(seed, 1597334677) ^ Math.imul(indexFallback + 1, 3812015641);
+    const i = (h >>> 0) % ART_WHISPERS.length;
+    return ART_WHISPERS[i];
+  }
+
+  /** Warm dark charcoal for the outer hull (slightly higher R than B). */
+  const HULL_RGB_R = 0.155;
+  const HULL_RGB_G = 0.132;
+  const HULL_RGB_B = 0.098;
+
+  /** Exterior hull shading (lit): lower ambient + keyed outer light reads as moody warm gray outside. */
+  const HULL_AMB = 0.3;
+  const HULL_OUTER_DIFFUSE = 0.46;
+  const HULL_INNER_DIFFUSE = 0.17;
+
+  /** Hull-only warm bias after lighting (does not affect interior shaders). */
+  const HULL_LIGHT_WARM_R = 1.05;
+  const HULL_LIGHT_WARM_G = 1.0;
+  const HULL_LIGHT_WARM_B = 0.86;
+
+  /**
+   * Signed-axis tint (model space): smaller deltas so faces separate without cooling the shell.
+   */
+  const HULL_AXIS_TINT_X_R = 0.038;
+  const HULL_AXIS_TINT_X_G = 0.014;
+  const HULL_AXIS_TINT_X_B = -0.022;
+  const HULL_AXIS_TINT_Y_R = -0.018;
+  const HULL_AXIS_TINT_Y_G = 0.034;
+  const HULL_AXIS_TINT_Y_B = 0.012;
+  const HULL_AXIS_TINT_Z_R = -0.028;
+  const HULL_AXIS_TINT_Z_G = -0.016;
+  const HULL_AXIS_TINT_Z_B = 0.036;
+
+  /** @param {number[]} v */
+  function norm3(v) {
+    const l = Math.hypot(v[0], v[1], v[2]);
+    return l > 1e-12 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 0];
+  }
+
+  const L0 = norm3([LIGHT_OUTER_DIR_X, LIGHT_OUTER_DIR_Y, LIGHT_OUTER_DIR_Z]);
+  const L1 = norm3([LIGHT_INNER_DIR_X, LIGHT_INNER_DIR_Y, LIGHT_INNER_DIR_Z]);
+
   const el = document.getElementById('room-config');
   if (!el) return;
 
@@ -10,34 +154,46 @@
    *     u_center:number, v_center:number, u_half:number, v_half:number, sort_order:number }> }} */
   const fromServer = JSON.parse(el.textContent);
 
-  /**
-   * =============================================================================
-   * AUTO-ROTATION SPEED — only defined here (not in the database).
-   * Units: radians per second. One full turn = 2π ≈ 6.283 rad.
-   * Used in `loop()` as: `angle += CFG.rotationSpeed * dt`
-   * Example: 0.0004 → ~4.4 hours per full rotation at steady timestep.
-   * =============================================================================
-   */
-  const AUTO_ROTATION_RADIANS_PER_SECOND = 0.1;
-
-  /** Room/camera tuning (not from DB). Canvas pixel size comes from the `<canvas>` attributes in `index.php`. */
-  const SCENE = {
-    room: { halfRx: 2.5, halfRy: 1.8, halfRz: 3 },
-    rotationSpeed: AUTO_ROTATION_RADIANS_PER_SECOND,
-    cameraFovDeg: 72,
-  };
-
   const canvas = document.getElementById('c');
   const CFG = {
-    ...SCENE,
+    room: { halfRx: ROOM_HALF_RX, halfRy: ROOM_HALF_RY, halfRz: ROOM_HALF_RZ },
+    rotationSpeed: AUTO_ROTATION_RADIANS_PER_SECOND,
+    cameraFovDeg: CAMERA_FOV_DEG,
     internalResolution: { w: canvas.width, h: canvas.height },
     artworks: fromServer.artworks,
   };
+
+  /** Match WebGL buffer size to laid-out CSS size × DPR (must run before projection / picking). */
+  function syncCanvasResolution() {
+    const cssW = canvas.clientWidth;
+    const cssH = canvas.clientHeight;
+    if (cssW < 1 || cssH < 1) return false;
+    const dpr = Math.min(window.devicePixelRatio || 1, CANVAS_MAX_DEVICE_PIXEL_RATIO);
+    const bw = Math.max(1, Math.floor(cssW * dpr));
+    const bh = Math.max(1, Math.floor(cssH * dpr));
+    if (canvas.width === bw && canvas.height === bh) return false;
+    canvas.width = bw;
+    canvas.height = bh;
+    CFG.internalResolution.w = bw;
+    CFG.internalResolution.h = bh;
+    return true;
+  }
 
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false });
   if (!gl) {
     document.body.innerHTML = '<p style="color:#f66;font-family:sans-serif;padding:1rem">WebGL unavailable.</p>';
     return;
+  }
+
+  /** Native canvas `title` only updates when text changes so pointermove spam doesn’t reset the UA tooltip timer. */
+  let canvasNativeArtTitle = '';
+  /** @param {string} text */
+  function syncCanvasNativeArtTitle(text) {
+    const next = text || '';
+    if (next === canvasNativeArtTitle) return;
+    canvasNativeArtTitle = next;
+    if (next) canvas.title = next;
+    else canvas.removeAttribute('title');
   }
 
   gl.disable(gl.BLEND);
@@ -217,16 +373,6 @@
     return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   }
 
-  /** @param {number[]} v */
-  function norm3(v) {
-    const l = Math.hypot(v[0], v[1], v[2]);
-    return l > 1e-12 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 0];
-  }
-
-  const L0 = norm3([0.38, 0.82, 0.43]);
-  /** Strong interior fill — biased upward like bounce / fixture light inside the box */
-  const L1 = norm3([-0.22, 0.72, 0.66]);
-
   /** @param {number[]} o @param {number[]} d @param {number[]} v0 @param {number[]} v1 @param {number[]} v2 */
   function rayTri(o, d, v0, v1, v2) {
     const EPS = 1e-7;
@@ -294,6 +440,39 @@
     return p;
   }
 
+  /** Shared 2D value noise (floor + ceiling fragment shaders). */
+  const GLSL_HASH_VNOISE = `
+float hash(vec2 p){
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+}
+float vnoise(vec2 p){
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  float a = hash(i);
+  float b = hash(i + vec2(1.0, 0.0));
+  float c = hash(i + vec2(0.0, 1.0));
+  float d = hash(i + vec2(1.0, 1.0));
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}`;
+
+  /** Interior wall / art / ceiling lighting (same constants as `LIGHT_*_WALL_TEX`). */
+  const GLSL_INTERIOR_WALL_SHADE = `
+  vec3 n = normalize(vNw);
+  float h0 = dot(n, uL0) * ${LIGHT_HALF_LAMBERT_MUL} + ${LIGHT_HALF_LAMBERT_ADD};
+  float h1 = dot(n, uL1) * ${LIGHT_HALF_LAMBERT_MUL} + ${LIGHT_HALF_LAMBERT_ADD};
+  float amb = ${LIGHT_INTERIOR_AMB_WALL_TEX};
+  float axisFacing = ${LIGHT_SIDE_AXIS_X} * n.x * n.x + ${LIGHT_SIDE_AXIS_Y} * n.y * n.y + ${LIGHT_SIDE_AXIS_Z} * n.z * n.z;
+  float shade = amb + ${LIGHT_OUTER_DIFFUSE_WALL_TEX} * h0 * h0 + ${LIGHT_INNER_DIFFUSE_WALL_TEX} * h1 * h1 + axisFacing;`;
+
+  /** Floor-specific ambient + diffuse scalars. */
+  const GLSL_INTERIOR_FLOOR_SHADE = `
+  vec3 n = normalize(vNw);
+  float h0 = dot(n, uL0) * ${LIGHT_HALF_LAMBERT_MUL} + ${LIGHT_HALF_LAMBERT_ADD};
+  float h1 = dot(n, uL1) * ${LIGHT_HALF_LAMBERT_MUL} + ${LIGHT_HALF_LAMBERT_ADD};
+  float axisFacing = ${LIGHT_SIDE_AXIS_X} * n.x * n.x + ${LIGHT_SIDE_AXIS_Y} * n.y * n.y + ${LIGHT_SIDE_AXIS_Z} * n.z * n.z;
+  float shade = ${LIGHT_INTERIOR_AMB_FLOOR} + ${LIGHT_OUTER_DIFFUSE_FLOOR} * h0 * h0 + ${LIGHT_INNER_DIFFUSE_FLOOR} * h1 * h1 + axisFacing;`;
+
   const vsSolid = `
 attribute vec3 aPos;
 attribute vec3 aNorm;
@@ -312,12 +491,7 @@ uniform vec3 uBaseColor;
 uniform vec3 uL0;
 uniform vec3 uL1;
 void main(){
-  vec3 n = normalize(vNw);
-  float amb = 0.22;
-  float d0 = max(dot(n, uL0), 0.0);
-  float d1 = max(dot(n, uL1), 0.0);
-  float shade = amb + 0.36 * d0 + 1.05 * d1;
-  shade = min(shade, 1.22);
+  ${GLSL_INTERIOR_WALL_SHADE}
   gl_FragColor = vec4(uBaseColor * shade, 1.0);
 }`;
 
@@ -344,13 +518,38 @@ uniform vec3 uL0;
 uniform vec3 uL1;
 void main(){
   vec4 t = texture2D(uTex, vUv);
-  vec3 n = normalize(vNw);
-  float amb = 0.22;
-  float d0 = max(dot(n, uL0), 0.0);
-  float d1 = max(dot(n, uL1), 0.0);
-  float shade = amb + 0.36 * d0 + 1.05 * d1;
-  shade = min(shade, 1.22);
+  ${GLSL_INTERIOR_WALL_SHADE}
   gl_FragColor = vec4(t.rgb * shade, t.a);
+}`;
+
+  const vsHull = `
+attribute vec3 aPos;
+attribute vec3 aNorm;
+uniform mat4 uMVP;
+uniform mat3 uN;
+varying vec3 vNw;
+void main(){
+  vNw = uN * aNorm;
+  gl_Position = uMVP * vec4(aPos, 1.0);
+}`;
+
+  const fsHull = `
+precision mediump float;
+varying vec3 vNw;
+uniform vec3 uHullRgb;
+uniform vec3 uL0;
+uniform vec3 uL1;
+void main(){
+  vec3 n = normalize(vNw);
+  float h0 = dot(n, uL0) * ${LIGHT_HALF_LAMBERT_MUL} + ${LIGHT_HALF_LAMBERT_ADD};
+  float h1 = dot(n, uL1) * ${LIGHT_HALF_LAMBERT_MUL} + ${LIGHT_HALF_LAMBERT_ADD};
+  vec3 tint = uHullRgb;
+  tint += vec3(${HULL_AXIS_TINT_X_R}, ${HULL_AXIS_TINT_X_G}, ${HULL_AXIS_TINT_X_B}) * n.x;
+  tint += vec3(${HULL_AXIS_TINT_Y_R}, ${HULL_AXIS_TINT_Y_G}, ${HULL_AXIS_TINT_Y_B}) * n.y;
+  tint += vec3(${HULL_AXIS_TINT_Z_R}, ${HULL_AXIS_TINT_Z_G}, ${HULL_AXIS_TINT_Z_B}) * n.z;
+  float shade = ${HULL_AMB} + ${HULL_OUTER_DIFFUSE} * h0 * h0 + ${HULL_INNER_DIFFUSE} * h1 * h1;
+  vec3 rgb = tint * shade * vec3(${HULL_LIGHT_WARM_R}, ${HULL_LIGHT_WARM_G}, ${HULL_LIGHT_WARM_B});
+  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
 }`;
 
   const vsFloor = `
@@ -372,19 +571,7 @@ varying vec3 vNw;
 varying vec2 vXZ;
 uniform vec3 uL0;
 uniform vec3 uL1;
-float hash(vec2 p){
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-}
-float vnoise(vec2 p){
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  float a = hash(i);
-  float b = hash(i + vec2(1.0, 0.0));
-  float c = hash(i + vec2(0.0, 1.0));
-  float d = hash(i + vec2(1.0, 1.0));
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
+${GLSL_HASH_VNOISE}
 float grit(vec2 p){
   float v = 0.0;
   v += 0.52 * vnoise(p * 3.2);
@@ -398,18 +585,77 @@ void main(){
   float g = grit(p);
   vec3 base = mix(vec3(0.34, 0.34, 0.35), vec3(0.52, 0.52, 0.53), g);
   base *= mix(0.92, 1.06, vnoise(p * 61.0));
-  vec3 n = normalize(vNw);
-  float amb = 0.18;
-  float d0 = max(dot(n, uL0), 0.0);
-  float d1 = max(dot(n, uL1), 0.0);
-  float shade = amb + 0.34 * d0 + 1.02 * d1;
-  shade = min(shade, 1.20);
+  ${GLSL_INTERIOR_FLOOR_SHADE}
   gl_FragColor = vec4(base * shade, 1.0);
 }`;
 
+  const vsCeiling = `
+attribute vec3 aPos;
+attribute vec3 aNorm;
+uniform mat4 uMVP;
+uniform mat3 uN;
+varying vec3 vNw;
+varying vec2 vXZ;
+void main(){
+  vXZ = aPos.xz;
+  vNw = uN * aNorm;
+  gl_Position = uMVP * vec4(aPos, 1.0);
+}`;
+
+  const fsCeiling = `
+precision mediump float;
+varying vec3 vNw;
+varying vec2 vXZ;
+uniform vec3 uBaseColor;
+uniform vec3 uL0;
+uniform vec3 uL1;
+${GLSL_HASH_VNOISE}
+float ceilGrain(vec2 p){
+  float v = 0.62 * vnoise(p * 2.8);
+  v += 0.28 * vnoise(p * 13.0);
+  v += 0.10 * vnoise(p * 47.0);
+  return v;
+}
+float fixtureDisk(vec2 p, vec2 ctr, float rad){
+  float d = length(p - ctr);
+  float inside = 1.0 - smoothstep(rad * 0.98, rad * 1.14, d);
+  float rim = smoothstep(rad * 0.56, rad * 0.8, d) * (1.0 - smoothstep(rad * 0.8, rad * 1.05, d));
+  float core = 1.0 - smoothstep(0.0, rad * 0.55, d);
+  return inside * (core * ${CEILING_FIXTURE_CORE_BRIGHTEN} - rim * ${CEILING_FIXTURE_RIM_DARKEN});
+}
+void main(){
+  vec2 p = vXZ * ${CEILING_NOISE_SCALE};
+  float grain = ceilGrain(p);
+  vec3 base = uBaseColor * mix(${1.0 - CEILING_TEX_MIX}, ${1.0 + CEILING_TEX_MIX}, grain);
+  ${GLSL_INTERIOR_WALL_SHADE}
+  vec2 c0 = vec2(${-ROOM_HALF_RX * CEILING_FIXTURE_FRAC_X}, ${-ROOM_HALF_RZ * CEILING_FIXTURE_FRAC_Z});
+  vec2 c1 = vec2(${ROOM_HALF_RX * CEILING_FIXTURE_FRAC_X}, ${-ROOM_HALF_RZ * CEILING_FIXTURE_FRAC_Z});
+  vec2 c2 = vec2(${-ROOM_HALF_RX * CEILING_FIXTURE_FRAC_X}, ${ROOM_HALF_RZ * CEILING_FIXTURE_FRAC_Z});
+  vec2 c3 = vec2(${ROOM_HALF_RX * CEILING_FIXTURE_FRAC_X}, ${ROOM_HALF_RZ * CEILING_FIXTURE_FRAC_Z});
+  float fix =
+    fixtureDisk(vXZ, c0, ${CEILING_FIXTURE_RADIUS}) +
+    fixtureDisk(vXZ, c1, ${CEILING_FIXTURE_RADIUS}) +
+    fixtureDisk(vXZ, c2, ${CEILING_FIXTURE_RADIUS}) +
+    fixtureDisk(vXZ, c3, ${CEILING_FIXTURE_RADIUS});
+  vec3 rgb = base * shade + vec3(fix);
+  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
+}`;
+
   const progSolid = program(vsSolid, fsSolid);
+  const progHull = program(vsHull, fsHull);
   const progFloor = program(vsFloor, fsFloor);
+  const progCeiling = program(vsCeiling, fsCeiling);
   const progTex = program(vsTex, fsTex);
+  const hullU = {
+    prog: progHull,
+    aPos: gl.getAttribLocation(progHull, 'aPos'),
+    aNorm: gl.getAttribLocation(progHull, 'aNorm'),
+    uMVP: gl.getUniformLocation(progHull, 'uMVP'),
+    uN: gl.getUniformLocation(progHull, 'uN'),
+    uHullRgb: gl.getUniformLocation(progHull, 'uHullRgb'),
+    uL0: gl.getUniformLocation(progHull, 'uL0'),
+    uL1: gl.getUniformLocation(progHull, 'uL1'),
+  };
   const solid = {
     prog: progSolid,
     aPos: gl.getAttribLocation(progSolid, 'aPos'),
@@ -428,6 +674,16 @@ void main(){
     uN: gl.getUniformLocation(progFloor, 'uN'),
     uL0: gl.getUniformLocation(progFloor, 'uL0'),
     uL1: gl.getUniformLocation(progFloor, 'uL1'),
+  };
+  const ceilingU = {
+    prog: progCeiling,
+    aPos: gl.getAttribLocation(progCeiling, 'aPos'),
+    aNorm: gl.getAttribLocation(progCeiling, 'aNorm'),
+    uMVP: gl.getUniformLocation(progCeiling, 'uMVP'),
+    uN: gl.getUniformLocation(progCeiling, 'uN'),
+    uBaseColor: gl.getUniformLocation(progCeiling, 'uBaseColor'),
+    uL0: gl.getUniformLocation(progCeiling, 'uL0'),
+    uL1: gl.getUniformLocation(progCeiling, 'uL1'),
   };
   const texP = {
     prog: progTex,
@@ -454,14 +710,36 @@ void main(){
     pushV(dx, dy, dz);
   }
 
-  /** Walls + ceiling only (white). Floor is separate for concrete. */
-  function buildWallsAndCeiling(rx, ry, rz) {
+  /** Slightly larger closed box; seen from outside when camera wraps the room (depth in front of inner cavity). */
+  function buildOuterHull(rx, ry, rz) {
+    const scale = OUTER_HULL_SCALE;
+    const ox = rx * scale;
+    const oy = ry * scale;
+    const oz = rz * scale;
+    const pos = [];
+    pushQuadPN(pos, -ox, -oy, -oz, ox, -oy, -oz, ox, oy, -oz, -ox, oy, -oz, 0, 0, -1);
+    pushQuadPN(pos, -ox, -oy, oz, ox, -oy, oz, ox, oy, oz, -ox, oy, oz, 0, 0, 1);
+    pushQuadPN(pos, -ox, -oy, -oz, -ox, -oy, oz, -ox, oy, oz, -ox, oy, -oz, -1, 0, 0);
+    pushQuadPN(pos, ox, -oy, oz, ox, -oy, -oz, ox, oy, -oz, ox, oy, oz, 1, 0, 0);
+    pushQuadPN(pos, -ox, -oy, oz, ox, -oy, oz, ox, -oy, -oz, -ox, -oy, -oz, 0, -1, 0);
+    pushQuadPN(pos, -ox, oy, -oz, ox, oy, -oz, ox, oy, oz, -ox, oy, oz, 0, 1, 0);
+    return new Float32Array(pos);
+  }
+
+  /** Four vertical walls only; ceiling is separate (`buildCeiling` + `fsCeiling`). */
+  function buildWalls(rx, ry, rz) {
     const pos = [];
     const eps = 0.002;
     pushQuadPN(pos, -rx, -ry, -rz + eps, rx, -ry, -rz + eps, rx, ry, -rz + eps, -rx, ry, -rz + eps, 0, 0, 1);
     pushQuadPN(pos, rx, -ry, rz - eps, -rx, -ry, rz - eps, -rx, ry, rz - eps, rx, ry, rz - eps, 0, 0, -1);
     pushQuadPN(pos, -rx + eps, -ry, rz, -rx + eps, -ry, -rz, -rx + eps, ry, -rz, -rx + eps, ry, rz, 1, 0, 0);
     pushQuadPN(pos, rx - eps, -ry, -rz, rx - eps, -ry, rz, rx - eps, ry, rz, rx - eps, ry, -rz, -1, 0, 0);
+    return new Float32Array(pos);
+  }
+
+  function buildCeiling(rx, ry, rz) {
+    const pos = [];
+    const eps = 0.002;
     pushQuadPN(pos, -rx, ry - eps, -rz, rx, ry - eps, -rz, rx, ry - eps, rz, -rx, ry - eps, rz, 0, -1, 0);
     return new Float32Array(pos);
   }
@@ -533,6 +811,35 @@ void main(){
     return { corners: [], uvs: new Float32Array(8), normal: [0, 1, 0] };
   }
 
+  /** One textured quad: pos + norm + uv interleaved (stride 32), two triangles. */
+  function bufferUploadArtQuad(corners, uvs, nx, ny, nz) {
+    const posInterleaved = new Float32Array(48);
+    let ii = 0;
+    const uvFor = (ci) => [uvs[ci * 2], uvs[ci * 2 + 1]];
+    const triIdx = [
+      [0, 1, 2],
+      [0, 2, 3],
+    ];
+    for (const [i0, i1, i2] of triIdx) {
+      for (const idx of [i0, i1, i2]) {
+        const cr = corners[idx];
+        const uv = uvFor(idx);
+        posInterleaved[ii++] = cr[0];
+        posInterleaved[ii++] = cr[1];
+        posInterleaved[ii++] = cr[2];
+        posInterleaved[ii++] = nx;
+        posInterleaved[ii++] = ny;
+        posInterleaved[ii++] = nz;
+        posInterleaved[ii++] = uv[0];
+        posInterleaved[ii++] = uv[1];
+      }
+    }
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, posInterleaved, gl.STATIC_DRAW);
+    return buf;
+  }
+
   function loadTexture(url) {
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -559,15 +866,25 @@ void main(){
   const rz = CFG.room.halfRz;
   const m = Math.max(rx, ry, rz);
 
-  const wallGeom = buildWallsAndCeiling(rx, ry, rz);
+  const wallGeom = buildWalls(rx, ry, rz);
   const wallBuf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, wallBuf);
   gl.bufferData(gl.ARRAY_BUFFER, wallGeom, gl.STATIC_DRAW);
+
+  const ceilingGeom = buildCeiling(rx, ry, rz);
+  const ceilingBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, ceilingBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, ceilingGeom, gl.STATIC_DRAW);
 
   const floorGeom = buildFloor(rx, ry, rz);
   const floorBuf = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, floorBuf);
   gl.bufferData(gl.ARRAY_BUFFER, floorGeom, gl.STATIC_DRAW);
+
+  const hullGeom = buildOuterHull(rx, ry, rz);
+  const hullBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, hullBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, hullGeom, gl.STATIC_DRAW);
 
   const proj = new Float32Array(16);
   const view = new Float32Array(16);
@@ -590,7 +907,15 @@ void main(){
   let lastPx = 0;
   let lastPy = 0;
 
-  /** @returns {number[]} */
+  function camRadiusMinAbs() {
+    return Math.max(m * CAM_RADIUS_MIN_ABS_FRAC_OF_M, CAM_RADIUS_MIN_ABS_FLOOR);
+  }
+
+  function camRadiusMaxAbs() {
+    return m * CAM_RADIUS_MAX_FRAC_OF_M;
+  }
+
+  /** @returns {number[]} Signed radius: negative = eye past origin along same yaw/pitch (through room). */
   function eyeFromOrbit() {
     const cp = Math.cos(camPitch);
     const x = camRadius * cp * Math.sin(camYaw);
@@ -608,18 +933,24 @@ void main(){
     dragPid = e.pointerId;
     lastPx = e.clientX;
     lastPy = e.clientY;
+    syncCanvasNativeArtTitle('');
     canvas.setPointerCapture(e.pointerId);
   });
 
   canvas.addEventListener('pointermove', (e) => {
-    if (!dragging || e.pointerId !== dragPid) return;
-    const dx = e.clientX - lastPx;
-    const dy = e.clientY - lastPy;
-    lastPx = e.clientX;
-    lastPy = e.clientY;
-    camYaw -= dx * orbitSens;
-    camPitch -= dy * orbitSens;
-    camPitch = Math.max(-pitchLim, Math.min(pitchLim, camPitch));
+    if (dragging && e.pointerId === dragPid) {
+      const dx = e.clientX - lastPx;
+      const dy = e.clientY - lastPy;
+      lastPx = e.clientX;
+      lastPy = e.clientY;
+      const yawDir = camRadius < 0 ? -1 : 1;
+      camYaw -= dx * orbitSens * yawDir;
+      camPitch -= dy * orbitSens;
+      camPitch = Math.max(-pitchLim, Math.min(pitchLim, camPitch));
+      canvas.style.cursor = 'grabbing';
+      return;
+    }
+    updateHoverCursor(e.clientX, e.clientY);
   });
 
   function endDrag(e) {
@@ -630,6 +961,7 @@ void main(){
     } catch (_) {
       /* ignore */
     }
+    updateHoverCursor(lastPx, lastPy);
   }
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
@@ -639,14 +971,24 @@ void main(){
     (e) => {
       e.preventDefault();
       const step = Math.sign(e.deltaY) * 0.085;
-      camRadius *= 1 + step;
-      const camRadiusMin = Math.max(m * 0.006, 0.03);
-      camRadius = Math.max(camRadiusMin, Math.min(m * 22, camRadius));
+      const factor = 1 + step;
+      let next = camRadius * factor;
+      const minMag = camRadiusMinAbs();
+      const maxMag = camRadiusMaxAbs();
+
+      if (camRadius > 0 && next < minMag) {
+        next = -minMag;
+      } else if (camRadius < 0 && next > -minMag) {
+        next = minMag;
+      }
+
+      if (Math.abs(next) > maxMag) next = Math.sign(next) * maxMag;
+      camRadius = next;
     },
     { passive: false },
   );
 
-  /** @type {{ cornersRoom: number[][], link: string, tex: WebGLTexture|null, buf: WebGLBuffer|null }[]} */
+  /** @type {{ cornersRoom: number[][], link: string, tooltip: string, tex: WebGLTexture|null, buf: WebGLBuffer|null }[]} */
   const arts = [];
 
   for (const a of CFG.artworks) {
@@ -663,33 +1005,11 @@ void main(){
     const nx = normal[0];
     const ny = normal[1];
     const nz = normal[2];
-    const posInterleaved = new Float32Array(48);
-    let ii = 0;
-    const uvFor = (ci) => [uvs[ci * 2], uvs[ci * 2 + 1]];
-    const triIdx = [
-      [0, 1, 2],
-      [0, 2, 3],
-    ];
-    for (const [i0, i1, i2] of triIdx) {
-      for (const idx of [i0, i1, i2]) {
-        const cr = corners[idx];
-        const uv = uvFor(idx);
-        posInterleaved[ii++] = cr[0];
-        posInterleaved[ii++] = cr[1];
-        posInterleaved[ii++] = cr[2];
-        posInterleaved[ii++] = nx;
-        posInterleaved[ii++] = ny;
-        posInterleaved[ii++] = nz;
-        posInterleaved[ii++] = uv[0];
-        posInterleaved[ii++] = uv[1];
-      }
-    }
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, posInterleaved, gl.STATIC_DRAW);
+    const buf = bufferUploadArtQuad(corners, uvs, nx, ny, nz);
     arts.push({
       cornersRoom: corners,
       link: a.link_url,
+      tooltip: whisperForArtwork(a.id, arts.length),
       tex: null,
       buf,
     });
@@ -714,8 +1034,28 @@ void main(){
     if (hit && hit.link) window.open(hit.link, '_blank', 'noopener,noreferrer');
   });
 
+  canvas.addEventListener('pointerleave', () => {
+    canvas.style.cursor = 'grab';
+    syncCanvasNativeArtTitle('');
+  });
+
+  /** Inverse room spin: world → model axes (room is Ry(angle) at origin). */
+  function worldEyeToRoomModel(wx, wy, wz, roomAngleRad) {
+    const c = Math.cos(-roomAngleRad);
+    const s = Math.sin(-roomAngleRad);
+    return [c * wx - s * wz, wy, s * wx + c * wz];
+  }
+
+  /** Art links only work when the camera sits inside the inner box (not orbiting outside). */
+  function isEyeInsideRoomInterior(wx, wy, wz, roomAngleRad, hrx, hry, hrz) {
+    const m = 0.06;
+    const [mx, my, mz] = worldEyeToRoomModel(wx, wy, wz, roomAngleRad);
+    return Math.abs(mx) <= hrx - m && Math.abs(my) <= hry - m && Math.abs(mz) <= hrz - m;
+  }
+
   function syncCameraAndRoomMatrices() {
-    const aspect = canvas.width / canvas.height;
+    syncCanvasResolution();
+    const aspect = canvas.height > 0 ? canvas.width / canvas.height : 1;
     perspective4(proj, CFG.cameraFovDeg, aspect, 0.08, 160);
     eyeNow = eyeFromOrbit();
     lookAt4(view, eyeNow[0], eyeNow[1], eyeNow[2], 0, 0, 0, 0, 1, 0);
@@ -725,18 +1065,20 @@ void main(){
     invert4(invPV, vp);
   }
 
-  function pick(clientX, clientY) {
-    syncCameraAndRoomMatrices();
+  /** World-space ray direction through pixel (camera at `eyeNow`). Caller must have called `syncCameraAndRoomMatrices`. */
+  function rayDirFromPixel(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     const ndx = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ndy = -(((clientY - rect.top) / rect.height) * 2 - 1);
     const pFar = mul4v4(invPV, [ndx, ndy, 1, 1]);
     const farW = [pFar[0] / pFar[3], pFar[1] / pFar[3], pFar[2] / pFar[3]];
-    const origin = eyeNow;
-    const dir = norm3(sub3(farW, origin));
+    return norm3(sub3(farW, eyeNow));
+  }
 
+  /** @param {number[]} origin @param {number[]} dir */
+  function rayPickArtworks(origin, dir) {
     let best = Infinity;
-    /** @type {{ link: string } | null} */
+    /** @type {{ link: string, tooltip: string } | null} */
     let hit = null;
     for (const a of arts) {
       const v0w = mulM4Point3(model, a.cornersRoom[0]);
@@ -748,10 +1090,53 @@ void main(){
       const t = Math.min(t1 == null ? Infinity : t1, t2 == null ? Infinity : t2);
       if (t < best) {
         best = t;
-        hit = { link: a.link };
+        hit = { link: a.link, tooltip: a.tooltip };
       }
     }
     return best < Infinity ? hit : null;
+  }
+
+  function pick(clientX, clientY) {
+    syncCameraAndRoomMatrices();
+    if (!isEyeInsideRoomInterior(eyeNow[0], eyeNow[1], eyeNow[2], angle, rx, ry, rz)) return null;
+    const dir = rayDirFromPixel(clientX, clientY);
+    return rayPickArtworks(eyeNow, dir);
+  }
+
+  function updateHoverCursor(clientX, clientY) {
+    syncCameraAndRoomMatrices();
+    if (!isEyeInsideRoomInterior(eyeNow[0], eyeNow[1], eyeNow[2], angle, rx, ry, rz)) {
+      canvas.style.cursor = 'grab';
+      syncCanvasNativeArtTitle('');
+      return;
+    }
+    const dir = rayDirFromPixel(clientX, clientY);
+    const hit = rayPickArtworks(eyeNow, dir);
+    if (hit) {
+      canvas.style.cursor = 'pointer';
+      syncCanvasNativeArtTitle(hit.tooltip);
+    } else {
+      canvas.style.cursor = 'grab';
+      syncCanvasNativeArtTitle('');
+    }
+  }
+
+  /** @param {{ uMVP: WebGLUniformLocation | null, uN: WebGLUniformLocation | null, uL0: WebGLUniformLocation | null, uL1: WebGLUniformLocation | null }} u */
+  function bindMvpNormLights(u) {
+    gl.uniformMatrix4fv(u.uMVP, false, mvp);
+    gl.uniformMatrix3fv(u.uN, false, norm9);
+    gl.uniform3fv(u.uL0, L0);
+    gl.uniform3fv(u.uL1, L1);
+  }
+
+  /** Interleaved vec3 position + vec3 normal per vertex (stride 24). */
+  function drawPosNormTriangles24(buf, aPosLoc, aNormLoc, vertexCount) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(aPosLoc);
+    gl.vertexAttribPointer(aPosLoc, 3, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(aNormLoc);
+    gl.vertexAttribPointer(aNormLoc, 3, gl.FLOAT, false, 24, 12);
+    gl.drawArrays(gl.TRIANGLES, 0, vertexCount);
   }
 
   function loop(now) {
@@ -766,38 +1151,28 @@ void main(){
     gl.clearColor(0, 0, 0, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    const strideRoom = 24;
+    gl.useProgram(progHull);
+    bindMvpNormLights(hullU);
+    gl.uniform3f(hullU.uHullRgb, HULL_RGB_R, HULL_RGB_G, HULL_RGB_B);
+    drawPosNormTriangles24(hullBuf, hullU.aPos, hullU.aNorm, hullGeom.length / 6);
+
     gl.useProgram(progSolid);
-    gl.uniformMatrix4fv(solid.uMVP, false, mvp);
-    gl.uniformMatrix3fv(solid.uN, false, norm9);
-    gl.uniform3fv(solid.uL0, L0);
-    gl.uniform3fv(solid.uL1, L1);
-    gl.uniform3f(solid.uBaseColor, 0.97, 0.97, 0.96);
-    gl.bindBuffer(gl.ARRAY_BUFFER, wallBuf);
-    gl.enableVertexAttribArray(solid.aPos);
-    gl.vertexAttribPointer(solid.aPos, 3, gl.FLOAT, false, strideRoom, 0);
-    gl.enableVertexAttribArray(solid.aNorm);
-    gl.vertexAttribPointer(solid.aNorm, 3, gl.FLOAT, false, strideRoom, 12);
-    gl.drawArrays(gl.TRIANGLES, 0, wallGeom.length / 6);
+    bindMvpNormLights(solid);
+    gl.uniform3f(solid.uBaseColor, WALL_PAINT_R, WALL_PAINT_G, WALL_PAINT_B);
+    drawPosNormTriangles24(wallBuf, solid.aPos, solid.aNorm, wallGeom.length / 6);
+
+    gl.useProgram(progCeiling);
+    bindMvpNormLights(ceilingU);
+    gl.uniform3f(ceilingU.uBaseColor, WALL_PAINT_R, WALL_PAINT_G, WALL_PAINT_B);
+    drawPosNormTriangles24(ceilingBuf, ceilingU.aPos, ceilingU.aNorm, ceilingGeom.length / 6);
 
     gl.useProgram(progFloor);
-    gl.uniformMatrix4fv(floorU.uMVP, false, mvp);
-    gl.uniformMatrix3fv(floorU.uN, false, norm9);
-    gl.uniform3fv(floorU.uL0, L0);
-    gl.uniform3fv(floorU.uL1, L1);
-    gl.bindBuffer(gl.ARRAY_BUFFER, floorBuf);
-    gl.enableVertexAttribArray(floorU.aPos);
-    gl.vertexAttribPointer(floorU.aPos, 3, gl.FLOAT, false, strideRoom, 0);
-    gl.enableVertexAttribArray(floorU.aNorm);
-    gl.vertexAttribPointer(floorU.aNorm, 3, gl.FLOAT, false, strideRoom, 12);
-    gl.drawArrays(gl.TRIANGLES, 0, floorGeom.length / 6);
+    bindMvpNormLights(floorU);
+    drawPosNormTriangles24(floorBuf, floorU.aPos, floorU.aNorm, floorGeom.length / 6);
 
     const strideArt = 32;
     gl.useProgram(progTex);
-    gl.uniformMatrix4fv(texP.uMVP, false, mvp);
-    gl.uniformMatrix3fv(texP.uN, false, norm9);
-    gl.uniform3fv(texP.uL0, L0);
-    gl.uniform3fv(texP.uL1, L1);
+    bindMvpNormLights(texP);
     for (const a of arts) {
       if (!a.tex) continue;
       gl.bindBuffer(gl.ARRAY_BUFFER, a.buf);

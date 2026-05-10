@@ -48,15 +48,14 @@ try {
   <title>room.db</title>
   <style>
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-    #wrap { position: fixed; inset: 0; display: grid; place-items: center; background: #000; }
+    #wrap { position: fixed; inset: 0; background: #000; overflow: hidden; }
     canvas {
       display: block;
-      width: min(100vw, calc(100vh * 4 / 3));
-      height: min(100vh, calc(100vw * 3 / 4));
+      width: 100%;
+      height: 100%;
       image-rendering: pixelated;
       image-rendering: crisp-edges;
-      cursor: crosshair;
-      box-shadow: 0 0 0 2px #222;
+      cursor: grab;
     }
     #err {
       color: #f66;
@@ -72,12 +71,8 @@ try {
   <div id="err">Database error (expected until MySQL is up): <?php echo htmlspecialchars($error, ENT_QUOTES, 'UTF-8'); ?></div>
 <?php else: ?>
   <div id="wrap">
-    <?php
-    /** Must match SCENE.internalResolution in public/room.js */
-    $cw = 320;
-    $ch = 240;
-    ?>
-    <canvas id="c" width="<?php echo $cw; ?>" height="<?php echo $ch; ?>"></canvas>
+    <?php /** Initial buffer size; `room.js` resizes to window × devicePixelRatio after layout. */ ?>
+    <canvas id="c" width="640" height="480"></canvas>
   </div>
   <script id="room-config" type="application/json"><?php echo json_encode($artworksPayload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_UNESCAPED_SLASHES); ?></script>
   <script src="room.js" defer></script>

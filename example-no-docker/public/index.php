@@ -69,15 +69,14 @@ try {
   <title>room.db</title>
   <style>
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-    #wrap { position: fixed; inset: 0; display: grid; place-items: center; background: #000; }
+    #wrap { position: fixed; inset: 0; background: #000; overflow: hidden; }
     canvas {
       display: block;
-      width: min(100vw, calc(100vh * 4 / 3));
-      height: min(100vh, calc(100vw * 3 / 4));
+      width: 100%;
+      height: 100%;
       image-rendering: pixelated;
       image-rendering: crisp-edges;
-      cursor: crosshair;
-      box-shadow: 0 0 0 2px #222;
+      cursor: grab;
     }
     #err {
       color: #f66;

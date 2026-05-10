@@ -2,6 +2,8 @@
 
 This example runs **PHP (Apache)** and **MySQL 8** via Docker Compose: PHP reads **`wall_artworks`** only (image URLs, links, wall placement) and embeds that JSON; **`public/room.js`** holds everything else (room dimensions, camera, auto-rotation speed, lighting, orbit/zoom).
 
+For a fuller map of files and extension points, see **[BUILD_ME.md](./BUILD_ME.md)**.
+
 ## Prerequisites
 
 - [**Docker Desktop**](https://docs.docker.com/desktop/) (or another Docker engine) **with Compose v2**, so these work:
@@ -27,7 +29,7 @@ Open **http://localhost:8080**
 
 **Controls:** drag with the primary mouse button to orbit around the room; scroll wheel to zoom in and out. Auto-spin keeps running in the background.
 
-**Auto-spin speed:** edit **`AUTO_ROTATION_RADIANS_PER_SECOND`** near the top of **`public/room.js`** (not stored in MySQL).
+**Auto-spin & lighting:** edit the **`ALL_CAPS`** tunables at the top of **`public/room.js`** (not stored in MySQL), e.g. **`AUTO_ROTATION_RADIANS_PER_SECOND`**, **`LIGHT_*`**, **`WALL_PAINT_*`**, **`HULL_RGB_*`**.
 
 - **Web:** host port `8080` → Apache + PHP.
 - **MySQL:** host port `3306` (optional). Credentials match `docker-compose.yml` (`room` / `roompass`, database `room_app`). Inspect or edit rows, then reload the browser.
