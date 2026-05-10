@@ -1,8 +1,8 @@
 # Setup (Docker + MySQL)
 
-This example runs **PHP (Apache)** and **MySQL 8** via Docker Compose: PHP reads **`wall_artworks`** only (image URLs, links, wall placement) and embeds that JSON; **`public/room.js`** holds everything else (room dimensions, camera, auto-rotation speed, lighting, orbit/zoom).
+This example runs **PHP (Apache)** and **MySQL 8** via Docker Compose: PHP reads **`wall_artworks`** only (image URLs, links, wall placement) and embeds that JSON; **`public/room.js`** holds everything else (room dimensions, camera, auto-rotation speed, lighting, orbit zoom).
 
-For a fuller map of files and extension points, see **[BUILD_ME.md](./BUILD_ME.md)**.
+For a fuller map of files and extension points, see **[BUILD_ME.md](./BUILD_ME.md)**. Full build guide from clone to deploy: **[../BUILD_THIS.md](../BUILD_THIS.md)**.
 
 ## Prerequisites
 
@@ -27,7 +27,9 @@ On first boot, MySQL initializes from `sql/init.sql`. Wait until the log shows t
 
 Open **http://localhost:8080**
 
-**Controls:** drag with the primary mouse button to orbit around the room; scroll wheel to zoom in and out. Auto-spin keeps running in the background.
+**Edit wall textures & links:** **http://localhost:8080/images/** — upload images (JPEG/PNG/GIF/WebP) or paste URLs; files are stored under **`public/uploads/art/`** and referenced as **`/uploads/art/…`** in MySQL. Optionally set **`ROOM_IMAGES_EDIT_SECRET`** on **`web`** so saves require that secret; **`ROOM_ART_UPLOAD_MAX_BYTES`** caps upload size (default 6 MB). If uploads fail, ensure **`post_max_size`** / **`upload_max_filesize`** in PHP allow your file size (Docker image defaults are usually sufficient).
+
+**Controls:** drag with the primary mouse button to orbit around the room; scroll wheel to zoom in and out. Click a wall image (from inside the room) to open it full-window over the scene (wheel zooms the image; click the dark backdrop or press Escape to close). Auto-spin keeps running in the background.
 
 **Auto-spin & lighting:** edit the **`ALL_CAPS`** tunables at the top of **`public/room.js`** (not stored in MySQL), e.g. **`AUTO_ROTATION_RADIANS_PER_SECOND`**, **`LIGHT_*`**, **`WALL_PAINT_*`**, **`HULL_RGB_*`**.
 
@@ -61,8 +63,6 @@ Install MySQL/MariaDB locally, create database `room_app`, import `sql/init.sql`
 | `DB_PASS` | your password |
 
 Document root must be **`public/`** so `index.php` and `room.js` URLs resolve.
-
-For a lighter stack without MySQL, use **`example-no-docker/`** (SQLite + `php -S`) instead.
 
 ## Troubleshooting
 

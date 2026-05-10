@@ -2,13 +2,14 @@ USE room_app;
 
 CREATE TABLE wall_artworks (
   id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  wall ENUM('north','south','east','west') NOT NULL,
+  wall ENUM('north','south','east','west','floor') NOT NULL,
   image_url VARCHAR(512) NOT NULL,
   link_url VARCHAR(512) NOT NULL,
   u_center DECIMAL(6,5) NOT NULL DEFAULT 0.50000,
   v_center DECIMAL(6,5) NOT NULL DEFAULT 0.50000,
   u_half DECIMAL(6,5) NOT NULL DEFAULT 0.18000,
   v_half DECIMAL(6,5) NOT NULL DEFAULT 0.22000,
+  rotation_deg DECIMAL(8,5) NOT NULL DEFAULT 0.00000,
   sort_order INT NOT NULL DEFAULT 0,
   INDEX idx_wall_sort (wall, sort_order)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

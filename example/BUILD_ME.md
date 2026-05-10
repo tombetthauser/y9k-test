@@ -10,7 +10,7 @@ A minimal **LAMP-style** demo served from Docker:
 |--------|------------------|
 | **MySQL** | Stores **`wall_artworks`** rows only: wall face, image URL, link URL, UV placement, sort order. |
 | **PHP (`public/index.php`)** | Connects with PDO, reads artworks, prints HTML and embeds JSON in `<script id="room-config">`. |
-| **Vanilla WebGL (`public/room.js`)** | Everything else: room box, hull, lighting shaders, orbit camera, zoom through origin, picking, native tooltips (`title`), fullscreen canvas sizing. |
+| **Vanilla WebGL (`public/room.js`)** | Everything else: room box, hull, lighting shaders, orbit camera, zoom clamped between inner and outer radii, picking, native tooltips (`title`), fullscreen canvas sizing. |
 
 Room dimensions, spin speed, lighting, hull colors, etc. live as **`ALL_CAPS`** constants at the top of **`public/room.js`**, not in the database.
 
@@ -69,6 +69,11 @@ example/
 │   └── init.sql          ← schema + seed `wall_artworks`
 └── public/
     ├── index.php         ← PDO → JSON embed + canvas markup + CSS
+    ├── inc/
+    │   └── art_upload.php ← shared upload validation + `public/uploads/art/` storage
+    ├── uploads/art/      ← uploaded textures (gitignored blobs; `.gitkeep` keeps folder)
+    ├── images/
+    │   └── index.php     ← multipart form: file upload and/or URLs (`/images/`)
     └── room.js           ← WebGL client (single IIFE, no bundler)
 ```
 
@@ -84,11 +89,15 @@ Schema reference: **`sql/init.sql`** (`wall`, `image_url`, `link_url`, UV params
 
 ### Add or change wall art
 
-Insert or update rows in **`wall_artworks`** (via SQL client or Compose exec). Reload the page. Use **HTTPS** image URLs when possible; hosts must allow **CORS** image loads from your origin.
+**Browser:** open **`/images/`** (e.g. **http://localhost:8080/images/**). Upload a file per slot or paste an image URL; **`link_url`** is always required. Saved uploads live under **`public/uploads/art/`** with paths like **`/uploads/art/{id}-{rand}.jpg`** stored in **`image_url`**. Docker Compose mounts **`./public/uploads`** writable over **`/var/www/html/uploads`** so the **`web`** container can write despite the read-only **`./public`** bind.
+
+Optional env: **`ROOM_IMAGES_EDIT_SECRET`**, **`ROOM_ART_UPLOAD_MAX_BYTES`**.
+
+**SQL:** Insert or update rows in **`wall_artworks`** (via SQL client or Compose exec). Reload the page. Remote URLs still work; **CORS** applies only to cross-origin image loads in the browser.
 
 ### Tune visuals or motion
 
-Edit **`public/room.js`** at the top: **`AUTO_ROTATION_RADIANS_PER_SECOND`**, **`ROOM_HALF_*`**, **`LIGHT_*`**, **`HULL_*`**, **`CEILING_*`**, **`CAM_RADIUS_*`**, **`CANVAS_INTERNAL_RENDER_SCALE`** (below 1 = fewer GPU pixels, chunkier look), **`CANVAS_MAX_DEVICE_PIXEL_RATIO`** (cap HiDPI cost; try **1** for lowest sharpness on retina), etc.
+Edit **`public/room.js`** at the top: **`AUTO_ROTATION_RADIANS_PER_SECOND`**, **`ROOM_WIDTH_MULTIPLIER`** / **`ROOM_DEPTH_MULTIPLIER`** (widen east–west / north–south vs **`ROOM_REF_HALF_RX`** / **`ROOM_REF_HALF_RZ`**), **`ROOM_HALF_RY`** (ceiling height), **`ART_QUAD_REF_HALF_*`** (defaults match room refs so pictures keep **constant world size** when multipliers change), **`LIGHT_*`**, **`HULL_*`**, **`CEILING_*`**, **`CAM_RADIUS_*`**, **`CANVAS_INTERNAL_RENDER_SCALE`**, **`CANVAS_INTERNAL_MAX_EDGE_PIXELS`**, **`CANVAS_MAX_DEVICE_PIXEL_RATIO`**, etc.
 
 Refactor notes (same file):
 
@@ -100,12 +109,10 @@ Refactor notes (same file):
 
 Use local MySQL/MariaDB + PHP with **`pdo_mysql`**, set **`DB_HOST`**, **`DB_NAME`**, **`DB_USER`**, **`DB_PASS`** (see **`public/index.php`**), document root **`public/`**.
 
-For SQLite + `php -S`, use **`../example-no-docker/`** (different JSON shape; keep **`example/public/room.js`** in sync if you maintain both).
-
 ## Controls (client)
 
-- **Drag**: Orbit (yaw inverted when orbit radius is negative).
-- **Wheel**: Zoom; past the inner radius threshold the camera snaps to the opposite side of the origin so you can leave through the “far” walls.
+- **Drag**: Orbit the room.
+- **Wheel**: Zoom in and out; radius stops at the inner shell and outer hull limits (no crossing through the origin).
 - **Click**: Open **`link_url`** when the eye is inside the room interior (same ray test as hover).
 
 ---

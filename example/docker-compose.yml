@@ -31,6 +31,7 @@ services:
       DB_PASS: roompass
     volumes:
       - ./public:/var/www/html:ro
+      - ./public/uploads:/var/www/html/uploads
     depends_on:
       db:
         condition: service_healthy
