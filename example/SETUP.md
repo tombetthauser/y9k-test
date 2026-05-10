@@ -1,0 +1,72 @@
+# Setup (Docker + MySQL)
+
+This example runs **PHP (Apache)** and **MySQL 8** via Docker Compose: PHP reads **`wall_artworks`** only (image URLs, links, wall placement) and embeds that JSON; **`public/room.js`** holds everything else (room dimensions, camera, auto-rotation speed, lighting, orbit/zoom).
+
+## Prerequisites
+
+- [**Docker Desktop**](https://docs.docker.com/desktop/) (or another Docker engine) **with Compose v2**, so these work:
+
+```bash
+docker --version
+docker compose version
+```
+
+If `docker: command not found`, install Docker Desktop (macOS/Windows) or Docker Engine + Compose plugin (Linux), then restart your terminal.
+
+## Run locally
+
+From **`example/`**:
+
+```bash
+docker compose up --build
+```
+
+On first boot, MySQL initializes from `sql/init.sql`. Wait until the log shows the stack healthy and Apache responding (Compose waits on MySQL healthcheck before starting `web`).
+
+Open **http://localhost:8080**
+
+**Controls:** drag with the primary mouse button to orbit around the room; scroll wheel to zoom in and out. Auto-spin keeps running in the background.
+
+**Auto-spin speed:** edit **`AUTO_ROTATION_RADIANS_PER_SECOND`** near the top of **`public/room.js`** (not stored in MySQL).
+
+- **Web:** host port `8080` → Apache + PHP.
+- **MySQL:** host port `3306` (optional). Credentials match `docker-compose.yml` (`room` / `roompass`, database `room_app`). Inspect or edit rows, then reload the browser.
+
+## Stop
+
+```bash
+docker compose down
+```
+
+## Reset database (re-seed)
+
+Remove the named volume so MySQL runs `init.sql` again on next start:
+
+```bash
+docker compose down -v
+docker compose up --build
+```
+
+## Run without Docker
+
+Install MySQL/MariaDB locally, create database `room_app`, import `sql/init.sql`, enable **`pdo_mysql`** in PHP, and serve **`public/`** with Apache, nginx + php-fpm, or `php -S`. Set environment variables before starting PHP:
+
+| Variable | Example |
+|----------|---------|
+| `DB_HOST` | `127.0.0.1` |
+| `DB_NAME` | `room_app` |
+| `DB_USER` | your user |
+| `DB_PASS` | your password |
+
+Document root must be **`public/`** so `index.php` and `room.js` URLs resolve.
+
+For a lighter stack without MySQL, use **`example-no-docker/`** (SQLite + `php -S`) instead.
+
+## Troubleshooting
+
+| Issue | What to try |
+|--------|----------------|
+| Port 8080 or 3306 already in use | Edit ports in `docker-compose.yml` or stop conflicting services. |
+| PHP shows DB error on first seconds | Wait for MySQL init; if it persists, run `docker compose logs db web`. |
+| External images missing | Browser needs network; seed URLs use picsum.photos (CORS + TLS). |
+| Old DB still has a `settings` table | Harmless; optional `DROP TABLE settings;`. Fresh `docker compose down -v` uses only `wall_artworks`. |
