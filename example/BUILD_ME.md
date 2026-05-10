@@ -88,7 +88,7 @@ Insert or update rows in **`wall_artworks`** (via SQL client or Compose exec). R
 
 ### Tune visuals or motion
 
-Edit **`public/room.js`** at the top: **`AUTO_ROTATION_RADIANS_PER_SECOND`**, **`ROOM_HALF_*`**, **`LIGHT_*`**, **`HULL_*`**, **`CEILING_*`**, **`CAM_RADIUS_*`**, **`CANVAS_MAX_DEVICE_PIXEL_RATIO`**, etc.
+Edit **`public/room.js`** at the top: **`AUTO_ROTATION_RADIANS_PER_SECOND`**, **`ROOM_HALF_*`**, **`LIGHT_*`**, **`HULL_*`**, **`CEILING_*`**, **`CAM_RADIUS_*`**, **`CANVAS_INTERNAL_RENDER_SCALE`** (below 1 = fewer GPU pixels, chunkier look), **`CANVAS_MAX_DEVICE_PIXEL_RATIO`** (cap HiDPI cost; try **1** for lowest sharpness on retina), etc.
 
 Refactor notes (same file):
 

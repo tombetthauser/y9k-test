@@ -21,6 +21,11 @@
   const CAM_RADIUS_MIN_ABS_FLOOR = 0.03;
   const CAM_RADIUS_MAX_FRAC_OF_M = 22;
   const CANVAS_MAX_DEVICE_PIXEL_RATIO = 2;
+  /**
+   * Applied after layout × DPR: backing-store width/height are multiplied by this.
+   * Values below 1 (e.g. 0.5) lower render resolution for chunkier pixels; canvas still fills the window.
+   */
+  const CANVAS_INTERNAL_RENDER_SCALE = 1;
 
   // --- Interior lighting (world-space dirs → normalized `L0` / `L1` below) ---
   /** World-space light directions before normalization → `L0` (outer key) / `L1` (inner fill). */
@@ -169,8 +174,9 @@
     const cssH = canvas.clientHeight;
     if (cssW < 1 || cssH < 1) return false;
     const dpr = Math.min(window.devicePixelRatio || 1, CANVAS_MAX_DEVICE_PIXEL_RATIO);
-    const bw = Math.max(1, Math.floor(cssW * dpr));
-    const bh = Math.max(1, Math.floor(cssH * dpr));
+    const scale = Math.max(0.125, Math.min(2, CANVAS_INTERNAL_RENDER_SCALE));
+    const bw = Math.max(1, Math.floor(cssW * dpr * scale));
+    const bh = Math.max(1, Math.floor(cssH * dpr * scale));
     if (canvas.width === bw && canvas.height === bh) return false;
     canvas.width = bw;
     canvas.height = bh;
